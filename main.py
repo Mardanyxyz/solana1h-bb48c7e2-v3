@@ -163,6 +163,9 @@ class Controller:
                 targets[sym] *= MAX_GROSS / gross
 
         equity_usd = state.equity / 1e6
+        # Sells in this reply do not fund buys in the same reply, so the
+        # cash budget is spent down sequentially across this bar's buys.
+        cash_budget_usd = state.cash / 1e6
         orders = []
         for sym in symbols:
             held = state.positions.get(sym)
@@ -174,6 +177,15 @@ class Controller:
             if abs(step) < MIN_ORDER_USD:
                 continue
             if step > 0:
+                # Respect the weight cap and cash exactly as the harness
+                # measures them, so no order is rejected for size: a seat
+                # target of 24.5% can still breach 25% after a price rise
+                # between decision and fill if the step is not clipped.
+                room_usd = state.weight_room(sym) / 1e6 * 0.97
+                step = min(step, room_usd, cash_budget_usd)
+                if step < MIN_ORDER_USD:
+                    continue
+                cash_budget_usd -= step
                 orders.append({
                     "side": "buy",
                     "symbol": sym,
